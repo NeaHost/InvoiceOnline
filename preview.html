@@ -1,0 +1,411 @@
+<!doctype html>
+<html lang="km">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Rak Smey II - A5 Invoice Preview</title>
+
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        font-family: Arial, sans-serif;
+        background: #eef1f5;
+        color: #222;
+      }
+
+      .toolbar {
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 12px;
+        padding: 14px 20px;
+        background: #fff;
+        border-bottom: 1px solid #ddd;
+        box-shadow: 0 2px 8px #0000000d;
+      }
+
+      .toolbar h2 {
+        margin: 0;
+        font-size: 18px;
+      }
+
+      .toolbar-actions {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+
+      button {
+        border: none;
+        border-radius: 6px;
+        padding: 10px 15px;
+        font-size: 14px;
+        cursor: pointer;
+        background: #38b78d;
+        color: #fff;
+      }
+
+      button:hover {
+        opacity: 0.85;
+      }
+
+      .secondary {
+        background: #343a40;
+      }
+
+      .color-control {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 13px;
+      }
+
+      input[type="color"] {
+        width: 36px;
+        height: 34px;
+        border: none;
+        padding: 0;
+        background: transparent;
+        cursor: pointer;
+      }
+
+      .preview-container {
+        padding: 24px 12px;
+        overflow-x: auto;
+      }
+
+      .preview-label {
+        text-align: center;
+        margin-bottom: 12px;
+        color: #666;
+        font-size: 13px;
+      }
+
+      .preview-frame-wrapper {
+        width: 100%;
+        min-width: 580px;
+        max-width: 900px;
+        margin: 0 auto;
+        background: #fff;
+        box-shadow: 0 4px 24px #00000014;
+      }
+
+      #previewFrame {
+        display: block;
+        width: 100%;
+        height: 850px;
+        border: none;
+        background: #e9edf0;
+      }
+
+      @media (max-width: 600px) {
+        .toolbar {
+          align-items: flex-start;
+        }
+
+        .toolbar h2 {
+          width: 100%;
+        }
+
+        .preview-container {
+          padding: 12px 0;
+        }
+
+        #previewFrame {
+          height: 800px;
+        }
+      }
+    </style>
+  </head>
+
+  <body>
+    <header class="toolbar">
+      <h2>Rak Smey II — Invoice Preview</h2>
+
+      <div class="toolbar-actions">
+        <label class="color-control">
+          Theme
+          <input id="primaryColor" type="color" value="#38b78d" />
+        </label>
+
+        <button id="refreshBtn">Refresh Preview</button>
+
+        <button id="printBtn" class="secondary">Print A5</button>
+
+        <button id="shareImageBtn">Share Image (Messenger)</button>
+
+        <button id="sharePdfBtn" class="secondary">Share PDF</button>
+      </div>
+    </header>
+
+    <main class="preview-container">
+      <div class="preview-label">A5 Portrait Preview</div>
+
+      <div class="preview-frame-wrapper">
+        <iframe id="previewFrame" title="A5 invoice preview"></iframe>
+      </div>
+    </main>
+
+    <!-- Your existing invoice renderer -->
+    <script src="./invoice.js"></script>
+
+    <script>
+      const previewFrame = document.getElementById("previewFrame");
+      const primaryColorInput = document.getElementById("primaryColor");
+
+      // Sample invoice data.
+      // Replace this object with the data you normally pass to invoice.js.
+      const invoiceData = {
+        filename: "invoice_16-10-2026 04:34 PM",
+        primaryColor: "38b78d",
+        seller: "មិនា",
+        customer: "Jen Jen",
+        isWholesale: true,
+        date: "16-10-2026 04:34 PM",
+        isDollar: true,
+
+        items: [
+          ["Le pop", "30", "$9.60", "$288.00"],
+          ["Scrub pop", "10", "$4.60", "$46.00"],
+          ["Ten Ten", "10", "$16.80", "$168.00"],
+          ["SH matcha", "36", "$4.30", "$154.80"],
+          ["glow booster", "5", "$17.50", "$87.50"],
+          ["faom mary", "20", "$4.50", "$90.00"],
+          ["Toner masculi", "4", "$7.50", "$30.00"],
+          ["Boki Creem", "7", "$7.60", "$53.20"],
+          ["Creem 345", "10", "$10.60", "$106.00"],
+          ["Glorious យប់", "5", "$5.95", "$29.75"],
+          ["Damer set", "10", "$16.80", "$168.00"],
+          ["Sa Su set", "10", "$8.40", "$84.00"],
+          ["Rose Night", "5", "$6.60", "$33.00"],
+          ["Serum rose", "5", "$8.40", "$42.00"],
+          ["Creem masculi", "10", "$10.50", "$105.00"],
+          ["Serum masculi", "6", "$7.50", "$45.00"],
+          ["Regen Night", "15", "$8.60", "$129.00"],
+          ["Creem pop", "12", "$3.70", "$44.40"],
+          ["Serum pop", "6", "$2.70", "$16.20"],
+          ["Sun N", "10", "$4.80", "$48.00"],
+          ["Sun iunik", "8", "$6.70", "$53.60"],
+          ["Tfit primer", "30", "$7.60", "$228.00"],
+          ["Seaweed សារ៉ាយ", "140", "$1.65", "$231.00"],
+          ["Sun Numbuzin", "50", "$7.80", "$390.00"],
+          ["mask mary", "15", "$6.60", "$99.00"],
+          ["regen", "25", "$8.60", "$215.00"],
+          ["Clay", "30", "$5.70", "$171.00"],
+          ["Blush", "20", "$6.75", "$135.00"],
+          ["Night", "20", "$5.90", "$118.00"],
+          ["Sun", "30", "$7.80", "$234.00"],
+          ["Crem mas", "10", "$10.50", "$105.00"],
+          ["LH body", "20", "$6.20", "$124.00"],
+          ["Cr mary", "20", "$7.80", "$156.00"],
+        ].map(([name, qty, price, total]) => ({
+          name,
+          qty,
+          price,
+          total,
+        })),
+
+        subtotal: "$ 4,027.45",
+        shipping: "$ 5.00",
+        total: "$ 4,032.45",
+        totalKm: "16,533,000 រៀល",
+        thankYou: "អរគុណសម្រាប់ការទិញអីវ៉ាន់ពីខាងយើង។",
+
+        sellerLabel: "អ្នកលក់",
+        customerLabel: "អតិថិជន",
+        dateLabel: "កាលបរិច្ឆេទ",
+        descLabel: "ការពិពណ៌នា",
+        qtyLabel: "ចំនួន",
+        priceLabel: "តម្លៃ",
+        totalLabel: "សរុបតម្លៃទំនិញ",
+        itemsLabel: "ចំនួនទំនិញ",
+        shippingLabel: "តម្លៃដឹកជញ្ជូន",
+        paymentLabel: "សរុបលុយត្រូវបង់",
+
+        showJnt: false,
+        noteLabel: "បញ្ជាក់",
+        jntNote: "ចំពោះអីវ៉ាន់ដែលសុំផ្ញើរតាមរយៈ J&T",
+      };
+
+      function getCurrentInvoiceData() {
+        const color = primaryColorInput.value.replace("#", "");
+
+        return {
+          ...invoiceData,
+          primaryColor: color,
+        };
+      }
+
+      function addA5Styles() {
+        try {
+          const doc = previewFrame.contentDocument;
+
+          if (!doc || !doc.head) {
+            console.error("Invoice preview document is unavailable.");
+            return;
+          }
+
+          let style = doc.getElementById("a5-preview-override");
+
+          if (!style) {
+            style = doc.createElement("style");
+            style.id = "a5-preview-override";
+            doc.head.appendChild(style);
+          }
+
+          style.textContent = `
+          @page {
+            size: A5 portrait;
+            margin: 0;
+          }
+
+          html,
+          body {
+            margin: 0 !important;
+            padding: 0 !important;
+            min-width: 0 !important;
+            background: #e9edf0 !important;
+          }
+
+          .invoice {
+            width: 148mm !important;
+            max-width: none !important;
+            min-width: 0 !important;
+            min-height: 0 !important;
+            height: auto !important;
+            margin: 16px auto !important;
+            box-sizing: border-box !important;
+            background: white !important;
+            box-shadow: 0 3px 18px #00000020 !important;
+          }
+
+          @media print {
+            html,
+            body {
+              width: 148mm !important;
+              margin: 0 !important;
+              padding: 0 !important;
+              background: white !important;
+              overflow: visible !important;
+            }
+
+            .invoice {
+              width: 148mm !important;
+              max-width: none !important;
+              min-height: 0 !important;
+              height: auto !important;
+              margin: 0 !important;
+              box-shadow: none !important;
+              break-inside: avoid;
+            }
+          }
+        `;
+        } catch (error) {
+          console.error("Could not apply A5 preview styles:", error);
+        }
+      }
+
+      document
+        .getElementById("shareImageBtn")
+        .addEventListener("click", async () => {
+          const btn = document.getElementById("shareImageBtn");
+
+          try {
+            btn.disabled = true;
+            btn.textContent = "Preparing image...";
+
+            await window.invoicePrinter.shareInvoiceImage(
+              getCurrentInvoiceData(),
+            );
+          } catch (error) {
+            console.error("Share image error:", error);
+            alert("Could not prepare invoice image.");
+          } finally {
+            btn.disabled = false;
+            btn.textContent = "Share Image (Messenger)";
+          }
+        });
+
+      document
+        .getElementById("sharePdfBtn")
+        .addEventListener("click", async () => {
+          const btn = document.getElementById("sharePdfBtn");
+
+          try {
+            btn.disabled = true;
+            btn.textContent = "Preparing PDF...";
+
+            await window.invoicePrinter.downloadInvoicePDF(
+              getCurrentInvoiceData(),
+            );
+          } catch (error) {
+            console.error("Share PDF error:", error);
+            alert("Could not prepare invoice PDF.");
+          } finally {
+            btn.disabled = false;
+            btn.textContent = "Share PDF";
+          }
+        });
+
+      function renderPreview() {
+        if (
+          !window.invoicePrinter ||
+          typeof window.invoicePrinter.buildInvoiceHTML !== "function"
+        ) {
+          alert(
+            "Could not find invoicePrinter.buildInvoiceHTML(). Check that invoice.js loaded correctly.",
+          );
+          return;
+        }
+
+        const data = getCurrentInvoiceData();
+
+        // Reuse the existing invoice.js renderer rather than creating
+        // a separate invoice-rendering function in this preview page.
+        const html = window.invoicePrinter.buildInvoiceHTML(data, "pdf");
+
+        previewFrame.onload = () => {
+          addA5Styles();
+        };
+
+        previewFrame.srcdoc = html;
+      }
+
+      document.getElementById("refreshBtn").addEventListener("click", () => {
+        renderPreview();
+      });
+
+      primaryColorInput.addEventListener("input", () => {
+        renderPreview();
+      });
+
+      document.getElementById("printBtn").addEventListener("click", () => {
+        try {
+          if (!previewFrame.contentWindow) {
+            alert("Please wait for the invoice preview to load.");
+            return;
+          }
+
+          addA5Styles();
+          previewFrame.contentWindow.focus();
+          previewFrame.contentWindow.print();
+        } catch (error) {
+          console.error("Print failed:", error);
+          alert("Could not print the invoice. Check the browser console.");
+        }
+      });
+
+      // Initial preview
+      renderPreview();
+    </script>
+  </body>
+</html>

@@ -1,0 +1,95 @@
+<!doctype html>
+<html>
+  <head>
+    <!--
+    If you are serving your web app in a path other than the root, change the
+    href value below to reflect the base path you are serving from.
+
+    The path provided below has to start and end with a slash "/" in order for
+    it to work correctly.
+
+    For more details:
+    * https://developer.mozilla.org/en-US/docs/Web/HTML/Element/base
+
+    This is a placeholder for base href that will be replaced by the value of
+    the `--base-href` argument provided to `flutter build`.
+  -->
+    <!-- <base href="/" /> -->
+    <base href="./" />
+    <meta charset="UTF-8" />
+    <meta content="IE=Edge" http-equiv="X-UA-Compatible" />
+    <meta
+      name="description"
+      content="Raksmey II Store, we're all about making your shopping experience easy and enjoyable. So come on in, explore, and treat yourself to something special
+today!"
+    />
+
+    <!-- iOS meta tags & icons -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+    <meta name="apple-mobile-web-app-title" content="Convenience Store" />
+    <meta
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
+      name="viewport"
+    />
+    <meta name="theme-color" content="#000000" />
+
+    <meta name="screen-orientation" content="portrait" />
+
+    <link rel="apple-touch-icon" href="./icons/Icon-512.png" />
+    <!-- <link rel="apple-touch-icon" href="icons/Icon-192.png"> -->
+
+    <!-- Favicon -->
+    <link rel="shortcut icon" href="./favicon.ico" type="image/x-icon" />
+    <link rel="icon" href="./favicon.ico" type="image/x-icon" />
+    <!-- <link rel="icon" type="image/png" href="favicon.png"/> -->
+
+    <title>RakSmey II</title>
+    <link rel="manifest" href="./manifest.json" />
+    <link rel="stylesheet" href="./index.css" />
+
+    <!-- <link rel="manifest" href="manifest.json"> -->
+
+    <meta
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
+      name="viewport"
+    />
+    <script
+      src="https://unpkg.com/@dotlottie/player-component@2.7.12/dist/dotlottie-player.mjs"
+      type="module"
+    ></script>
+    <!-- cropperjs -->
+    <link
+      rel="stylesheet"
+      href="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.6.2/cropper.css"
+    />
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.6.2/cropper.min.js"></script>
+  </head>
+  <body>
+    <div
+      id="loader"
+      style="
+        height: 95vh;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        background-color: #ffffff;
+      "
+    >
+      <span class="loader"></span>
+    </div>
+    <div class="version">
+      <p>Version: 1.0.1</p>
+    </div>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+    <script src="invoice.js"></script>
+    <script src="./flutter_bootstrap.js" async=""></script>
+    <script>
+      setTimeout(function () {
+        document.getElementById("loader").remove();
+      }, 5000);
+    </script>
+  </body>
+</html>
+<!-- flutter build web --web-renderer canvaskit -- >
+-->
