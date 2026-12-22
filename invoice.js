@@ -1,9 +1,81 @@
 window.invoicePrinter = {
   // =========================================================
-  // 1. PHONE PREVIEW
+  // HELPERS
   // =========================================================
+
+  parseData(json) {
+    return typeof json === "string" ? JSON.parse(json) : json;
+  },
+
+  escape(value) {
+    return String(value ?? "").replace(
+      /[&<>"']/g,
+      (char) =>
+        ({
+          "&": "&amp;",
+          "<": "&lt;",
+          ">": "&gt;",
+          '"': "&quot;",
+          "'": "&#39;",
+        })[char],
+    );
+  },
+
+  asset(path) {
+    if (!path) return "";
+
+    if (/^(https?:|data:|blob:)/i.test(path)) {
+      return path;
+    }
+
+    return new URL(path, document.baseURI).href;
+  },
+
+  imageSrc(value) {
+    if (!value) return "";
+    return this.asset(String(value));
+  },
+
+  getFilename(data) {
+    return (
+      String(data.filename || "Invoice")
+        .replace(/\.pdf$/i, "")
+        .replace(/[<>:"/\\|?*\x00-\x1F]/g, "_")
+        .trim() || "Invoice"
+    );
+  },
+
+  async waitForImages(doc) {
+    await Promise.all(
+      Array.from(doc.images).map(async (img) => {
+        if (!img.complete) {
+          await new Promise((resolve) => {
+            img.onload = resolve;
+            img.onerror = resolve;
+          });
+        }
+
+        if (img.naturalWidth > 0 && img.decode) {
+          await img.decode().catch(() => {});
+        }
+      }),
+    );
+
+    if (doc.fonts?.ready) {
+      await doc.fonts.ready;
+    }
+  },
+
+  // =========================================================
+  // 1. PREVIEW
+  // =========================================================
+
+  printInvoice(json) {
+    this.previewInvoice(json);
+  },
+
   previewInvoice(json) {
-    const data = typeof json === "string" ? JSON.parse(json) : json;
+    const data = this.parseData(json);
 
     const previewWindow = window.open(
       "",
@@ -23,14 +95,57 @@ window.invoicePrinter = {
     previewWindow.document.close();
   },
 
-  async downloadInvoicePDF(json) {
-    const data = typeof json === "string" ? JSON.parse(json) : json;
+  // =========================================================
+  // 2. PRINT RECEIPT
+  // =========================================================
 
-    const filename =
-      String(data.filename || "Invoice")
-        .replace(/\.pdf$/i, "")
-        .replace(/[<>:"/\\|?*\x00-\x1F]/g, "_")
-        .trim() || "Invoice";
+  async printReceipt(json) {
+    const data = this.parseData(json);
+
+    const iframe = document.createElement("iframe");
+
+    Object.assign(iframe.style, {
+      position: "fixed",
+      left: "-10000px",
+      top: "0",
+      width: "900px",
+      height: "1200px",
+      border: "0",
+    });
+
+    document.body.appendChild(iframe);
+
+    try {
+      const doc = iframe.contentDocument;
+
+      if (!doc) throw new Error("Cannot create print document.");
+
+      doc.open();
+      doc.write(this.buildInvoiceHTML(data, "receipt"));
+      doc.close();
+
+      await this.waitForImages(doc);
+
+      const win = iframe.contentWindow;
+
+      if (!win) throw new Error("Cannot access print window.");
+
+      win.focus();
+      win.print();
+    } catch (error) {
+      console.error("Invoice print failed:", error);
+    } finally {
+      setTimeout(() => iframe.remove(), 2000);
+    }
+  },
+
+  // =========================================================
+  // 3. DOWNLOAD / SHARE PDF
+  // =========================================================
+
+  async downloadInvoicePDF(json) {
+    const data = this.parseData(json);
+    const filename = this.getFilename(data);
 
     const iframe = document.createElement("iframe");
 
@@ -49,101 +164,50 @@ window.invoicePrinter = {
     try {
       const html = this.buildInvoiceHTML(data, "pdf");
 
-      const pdfCss = `
-        body {
-          width: 190mm !important;
-          margin: 0 !important;
-          padding: 0 !important;
-          background: white !important;
-        }
+      const pdfHtml = html.replace(
+        "</head>",
+        `<script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+        </head>`,
+      );
 
-        .invoice {
-          width: 190mm !important;
-          max-width: none !important;
-          min-height: 0 !important;
-          height: auto !important;
-          margin: 0 !important;
-          padding: 0 !important;
-          box-sizing: border-box !important;
-          background: white !important;
-        }
+      const doc = iframe.contentDocument;
+      const win = iframe.contentWindow;
 
-        img {
-          max-width: 100%;
-        }
-
-        tr, .header, .payment, .banks, .note {
-          break-inside: avoid;
-        }
-      `;
-
-      const pdfHtml = html
-        .replace("</style>", `${pdfCss}</style>`)
-        .replace(
-          "</head>",
-          `<script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script></head>`,
-        );
-
-      const frameWindow = iframe.contentWindow;
-      const frameDocument = iframe.contentDocument;
-
-      if (!frameWindow || !frameDocument) {
+      if (!doc || !win) {
         throw new Error("Cannot create PDF document.");
       }
 
-      await new Promise((resolve, reject) => {
-        iframe.onload = resolve;
-        iframe.onerror = () => reject(new Error("Failed to load PDF page."));
+      doc.open();
+      doc.write(pdfHtml);
+      doc.close();
 
-        frameDocument.open();
-        frameDocument.write(pdfHtml);
-        frameDocument.close();
-
-        // Handle browsers where the load event already fired.
-        if (frameDocument.readyState === "complete") {
-          resolve();
-        }
-      });
-
-      if (frameDocument.fonts) {
-        await frameDocument.fonts.ready;
+      // Wait for html2pdf.js to load.
+      for (let i = 0; i < 100; i++) {
+        if (typeof win.html2pdf === "function") break;
+        await new Promise((resolve) => setTimeout(resolve, 100));
       }
 
-      const images = Array.from(frameDocument.images);
-
-      await Promise.all(
-        images.map(async (img) => {
-          if (!img.complete) {
-            await new Promise((resolve) => {
-              img.onload = resolve;
-              img.onerror = resolve;
-            });
-          }
-
-          if (img.naturalWidth > 0 && img.decode) {
-            await img.decode().catch(() => {});
-          }
-        }),
-      );
-
-      if (typeof frameWindow.html2pdf !== "function") {
-        throw new Error(
-          "PDF library failed to load. Check your internet connection.",
-        );
+      if (typeof win.html2pdf !== "function") {
+        throw new Error("PDF library failed to load.");
       }
 
-      const invoice = frameDocument.querySelector(".invoice");
+      await this.waitForImages(doc);
+
+      const invoice = doc.querySelector(".invoice");
 
       if (!invoice) {
         throw new Error("Invoice content was not found.");
       }
 
-      const pdfWorker = frameWindow
+      const pdf = await win
         .html2pdf()
         .set({
           margin: 10,
           filename: `${filename}.pdf`,
-          image: { type: "jpeg", quality: 1 },
+          image: {
+            type: "jpeg",
+            quality: 1,
+          },
           html2canvas: {
             scale: 2,
             useCORS: true,
@@ -162,36 +226,34 @@ window.invoicePrinter = {
           },
         })
         .from(invoice)
-        .toPdf();
+        .toPdf()
+        .get("pdf");
 
-      const pdf = await pdfWorker.get("pdf");
-      const pdfBlob = pdf.output("blob");
+      const blob = pdf.output("blob");
 
-      await this.shareInvoicePDF(pdfBlob, `${filename}.pdf`);
+      await this.shareInvoicePDF(blob, `${filename}.pdf`);
     } catch (error) {
-      console.error("Invoice PDF download failed:", error);
+      console.error("Invoice PDF failed:", error);
     } finally {
       setTimeout(() => iframe.remove(), 1000);
     }
   },
-  
-  async shareInvoicePDF(pdfBlob, filename) {
-    const file = new File([pdfBlob], filename, { type: "application/pdf" });
 
-    // Open the native share sheet if PDF sharing is supported.
-    if (
-      navigator.canShare &&
-      navigator.canShare({ files: [file] }) &&
-      navigator.share
-    ) {
-      await navigator.share({
-        files: [file],
-      });
-      return;
+  async shareInvoicePDF(blob, filename) {
+    const file = new File([blob], filename, {
+      type: "application/pdf",
+    });
+
+    if (navigator.share && navigator.canShare?.({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file] });
+        return;
+      } catch (error) {
+        if (error.name === "AbortError") return;
+      }
     }
 
-    // Fallback: download the PDF.
-    const url = URL.createObjectURL(pdfBlob);
+    const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
 
     link.href = url;
@@ -200,11 +262,16 @@ window.invoicePrinter = {
     link.click();
     link.remove();
 
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
   },
 
+  // =========================================================
+  // 4. SHARE INVOICE IMAGE
+  // =========================================================
+
   async shareInvoiceImage(json) {
-    const data = typeof json === "string" ? JSON.parse(json) : json;
+    const data = this.parseData(json);
+    const filename = this.getFilename(data);
 
     const iframe = document.createElement("iframe");
 
@@ -223,42 +290,35 @@ window.invoicePrinter = {
       const doc = iframe.contentDocument;
       const win = iframe.contentWindow;
 
+      if (!doc || !win) {
+        throw new Error("Cannot create image document.");
+      }
+
       const html = this.buildInvoiceHTML(data, "pdf").replace(
         "</head>",
-        `<script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"><\/script></head>`,
+        `<script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+        </head>`,
       );
 
       doc.open();
       doc.write(html);
       doc.close();
 
-      // Wait for the rendering library
-      for (let i = 0; i < 50; i++) {
+      for (let i = 0; i < 100; i++) {
         if (typeof win.html2canvas === "function") break;
-        await new Promise((r) => setTimeout(r, 100));
+        await new Promise((resolve) => setTimeout(resolve, 100));
       }
 
       if (typeof win.html2canvas !== "function") {
-        throw new Error("html2canvas unavailable");
+        throw new Error("html2canvas unavailable.");
       }
 
-      await doc.fonts.ready;
-
-      await Promise.all(
-        Array.from(doc.images).map((img) => {
-          if (img.complete) return Promise.resolve();
-
-          return new Promise((resolve) => {
-            img.onload = resolve;
-            img.onerror = resolve;
-          });
-        }),
-      );
+      await this.waitForImages(doc);
 
       const invoice = doc.querySelector(".invoice");
 
       if (!invoice) {
-        throw new Error("Invoice not found");
+        throw new Error("Invoice not found.");
       }
 
       const canvas = await win.html2canvas(invoice, {
@@ -267,167 +327,268 @@ window.invoicePrinter = {
         backgroundColor: "#ffffff",
       });
 
-      const blob = await new Promise((resolve) =>
-        canvas.toBlob(resolve, "image/png"),
-      );
+      const blob = await new Promise((resolve) => {
+        canvas.toBlob(resolve, "image/png");
+      });
 
-      if (!blob) throw new Error("Image creation failed");
+      if (!blob) {
+        throw new Error("Image creation failed.");
+      }
 
-      const file = new File([blob], `${data.filename || "Invoice"}.png`, {
+      const file = new File([blob], `${filename}.png`, {
         type: "image/png",
       });
 
-      if (navigator.canShare?.({ files: [file] })) {
-        await navigator.share({ files: [file] });
-      } else {
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = file.name;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 10000);
+      if (navigator.share && navigator.canShare?.({ files: [file] })) {
+        try {
+          await navigator.share({ files: [file] });
+          return;
+        } catch (error) {
+          if (error.name === "AbortError") return;
+        }
       }
+
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+
+      link.href = url;
+      link.download = file.name;
+      link.click();
+
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
     } catch (error) {
-      if (error.name !== "AbortError") {
-        console.error("Image share failed:", error);
-      }
+      console.error("Invoice image failed:", error);
     } finally {
       iframe.remove();
     }
   },
 
   // =========================================================
-  // 3. BUILD INVOICE HTML
+  // 5. BUILD INVOICE HTML
   // =========================================================
-  buildInvoiceHTML(data, mode = "receipt") {
-    const esc = (value) =>
-      String(value ?? "").replace(
-        /[&<>"']/g,
-        (char) =>
-          ({
-            "&": "&amp;",
-            "<": "&lt;",
-            ">": "&gt;",
-            '"': "&quot;",
-            "'": "&#39;",
-          })[char],
-      );
 
-    const asset = (path) => new URL(path, document.baseURI).href;
+  buildInvoiceHTML(data, mode = "receipt") {
+    const esc = (value) => this.escape(value ?? "");
+    const isPhone = mode === "phone";
+    const isPdf = mode === "pdf";
 
     const color = String(data.primaryColor || "333333").replace(/^#/, "");
+    const logo = this.imageSrc(data.store_logg);
+    const qrCode = this.imageSrc(data.qr_code);
 
-    const isPhone = mode === "phone";
-
-    const rows = (data.items ?? [])
+    // -------------------------------------------------------
+    // ITEMS
+    // -------------------------------------------------------
+    const rows = (data.items || [])
       .map(
         (item, index) => `
           <tr>
-            <td class="center">${index + 1}.</td>
-            <td>${esc(item.name)}</td>
+            <td class="item-name">${index + 1}. ${esc(item.name)}</td>
             <td class="center">${esc(item.qty)}</td>
-            <td class="right">${esc(item.price)}</td>
+            <td class="center">${esc(item.price)}</td>
             <td class="right">${esc(item.total)}</td>
           </tr>
         `,
       )
       .join("");
 
-    const invoice = `
-      <div class="invoice">
-        <div class="header">
+    // -------------------------------------------------------
+    // BANK ACCOUNTS (logos + account info only)
+    // -------------------------------------------------------
+    const payments = (data.list_payment || [])
+      .map((payment) => {
+        const paymentLogo = this.imageSrc(payment.logo);
+        return `
+          <div class="bank">
+            ${paymentLogo ? `<img src="${esc(paymentLogo)}" alt="">` : ""}
+            <div class="bank-details">
+              <div class="bank-name">${esc(payment.account_name)}</div>
+              <div class="bank-number">${esc(payment.account_number)}</div>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    // -------------------------------------------------------
+    // WING / លេខវេលុយ (matches your Flutter snippet)
+    // -------------------------------------------------------
+    const wingLogos = (data.wing_logos || [])
+      .map((src, idx) => {
+        const resolved = this.imageSrc(src);
+        if (!resolved) return "";
+        return `
           <img
-            class="logo"
-            src="${asset("assets/assets/images/mey.jpg")}"
+            class="wing-icon ${idx > 0 ? "bordered" : ""}"
+            src="${esc(resolved)}"
             alt=""
           >
+        `;
+      })
+      .join("");
 
-          <div class="store-details">
-            <div class="store-name">Rak Smey II</div>
-            <div class="thank-you">${esc(data.thankYou)}</div>
-          </div>
+    const wingSection = data.wing_enabled
+      ? `
+        <div class="wing-column">
+          <div class="banks-title">${esc(data.wing_label || "លេខវេលុយ")}</div>
+          ${
+            data.wing_phone
+              ? `<div class="wing-phone">${esc(data.wing_phone)}</div>`
+              : ""
+          }
+          ${wingLogos ? `<div class="wing-logos">${wingLogos}</div>` : ""}
         </div>
+      `
+      : "";
 
-        <div class="info">
-          ${esc(data.sellerLabel)} : ${esc(data.seller)}
+    // -------------------------------------------------------
+    // CENTERED HEADER (logo + title + thank-you)
+    // -------------------------------------------------------
+    const header = `
+      <div class="header">
+        ${logo ? `<img class="logo" src="${esc(logo)}" alt="">` : ""}
+        <div class="store-details">
+          ${
+            data.thank_title
+              ? `<div class="store-name">${esc(data.thank_title)}</div>`
+              : ""
+          }
+          ${
+            data.thankYou
+              ? `<div class="thank-you">${esc(data.thankYou)}</div>`
+              : ""
+          }
         </div>
+      </div>
+    `;
 
+    // -------------------------------------------------------
+    // INVOICE INFORMATION
+    // -------------------------------------------------------
+    const information = `
+      <div class="meta">
         ${
-          data.isWholesale
+          data.inv
+            ? `<div class="inv-row"><span class="inv-badge">${esc(data.inv)}</span></div>`
+            : ""
+        }
+        ${
+          data.customer
+            ? `<div class="info">${esc(data.customerLabel || "Customer")} : ${esc(data.customer)}</div>`
+            : ""
+        }
+        ${
+          data.date
+            ? `<div class="info">${esc(data.dateLabel || "Date")} : ${esc(data.date)}</div>`
+            : ""
+        }
+      </div>
+    `;
+
+    // -------------------------------------------------------
+    // SUMMARY
+    // -------------------------------------------------------
+    const showSubtotal = Boolean(data.subtotal && data.showSubtotal);
+    const summary = `
+      <div class="summary">
+        ${
+          showSubtotal
             ? `
-              <div class="info">
-                ${esc(data.customerLabel)} : ${esc(data.customer)}
+              <div class="summary-row">
+                <span>${esc(data.subtotalLabel || "Subtotal")}</span>
+                <span>${esc(data.subtotal)}</span>
               </div>
             `
             : ""
         }
-
-        <div class="info">
-          ${esc(data.dateLabel)} : ${esc(data.date)}
+        <div class="summary-row">
+          <span>${esc(data.shippingLabel || "Shipping")}</span>
+          <span>${esc(data.shipping)}</span>
         </div>
+        <div class="summary-row grand-total dashed">
+          <span class="payment-label">${esc(data.paymentLabel || "Total")}</span>
+          <span>${esc(data.total)}</span>
+        </div>
+        ${
+          data.isDollar && data.totalKm
+            ? `
+              <div class="summary-row grand-total km-total">
+                <span></span>
+                <span>${esc(data.totalKm)}</span>
+              </div>
+            `
+            : ""
+        }
+      </div>
+    `;
 
+    // -------------------------------------------------------
+    // PAYMENT AREA
+    // -------------------------------------------------------
+    const paymentArea = `
+      <div class="payment">
+        ${
+          qrCode
+            ? `
+              <div class="qr">
+                <img src="${esc(qrCode)}" alt="KHQR">
+                ${
+                  data.qr_account
+                    ? `<div class="qr-name">${esc(data.qr_account)}</div>`
+                    : ""
+                }
+              </div>
+            `
+            : ""
+        }
+        ${summary}
+      </div>
+    `;
+
+    // -------------------------------------------------------
+    // BANK + WING ROW
+    // -------------------------------------------------------
+    const banks =
+      payments || wingSection
+        ? `
+          <div class="banks">
+            ${
+              payments
+                ? `
+                  <div class="bank-column">
+                    <div class="banks-title">${esc(data.bank_label || "Account Bank")}</div>
+                    ${payments}
+                  </div>
+                `
+                : ""
+            }
+            ${wingSection}
+          </div>
+        `
+        : "";
+
+    const note = data.jntNote
+      ? `<div class="note">${esc(data.jntNote)}</div>`
+      : "";
+
+    const invoice = `
+      <div class="invoice">
+        ${header}
+        ${information}
         <table>
           <thead>
             <tr>
-              <th></th>
-              <th>${esc(data.descLabel)}</th>
-              <th>${esc(data.qtyLabel)}</th>
-              <th>${esc(data.priceLabel)}</th>
-              <th>${esc(data.totalLabel)}</th>
+              <th class="item-name">${esc(data.descLabel)}</th>
+              <th class="center">${esc(data.qtyLabel)}</th>
+              <th class="center">${esc(data.priceLabel)}</th>
+              <th class="right">${esc(data.totalLabel)}</th>
             </tr>
           </thead>
-
           <tbody>${rows}</tbody>
         </table>
-
-        <div class="payment">
-          <div class="qr">
-            <img
-              src="${asset("assets/assets/images/khqr.jpg")}"
-              alt="KHQR"
-            >
-            <div class="qr-name">Koy Reaksmey</div>
-          </div>
-
-          <div class="summary">
-            ${
-              data.isWholesale
-                ? `
-                  <div class="summary-row">
-                    <span>${esc(data.itemsLabel)}</span>
-                    <span>x ${(data.items ?? []).length}</span>
-                  </div>
-
-                  <div class="summary-row">
-                    <span>${esc(data.totalLabel)}</span>
-                    <span>${esc(data.subtotal)}</span>
-                  </div>
-                `
-                : ""
-            }
-
-            <div class="summary-row">
-              <span>${esc(data.shippingLabel)}</span>
-              <span>${esc(data.shipping)}</span>
-            </div>
-
-            <div class="summary-row grand-total">
-              <span class="payment-label">${esc(data.paymentLabel)}</span>
-              <span>${esc(data.total)}</span>
-            </div>
-
-            ${
-              data.isDollar
-                ? `
-                  <div class="summary-row grand-total">
-                    <span></span>
-                    <span>${esc(data.totalKm)}</span>
-                  </div>
-                `
-                : ""
-            }
-          </div>
-        </div>
+        ${paymentArea}
+        ${banks}
+        ${note}
       </div>
     `;
 
@@ -436,88 +597,37 @@ window.invoicePrinter = {
         <div class="preview-toolbar">
           <div class="preview-heading">
             <strong>Invoice Preview</strong>
-            <span>390 × 844 px phone layout</span>
+            <span>Mobile receipt preview</span>
           </div>
-
           <div class="preview-actions">
-            <button onclick="printReceipt()">
-              Print Receipt
-            </button>
-
-            <button class="close-button"
-              onclick="window.close()">
-              Close
-            </button>
+            <button onclick="window.print()">Print Receipt</button>
+            <button class="close-button" onclick="window.close()">Close</button>
           </div>
         </div>
-
         <div class="phone-stage">
           <div class="phone-frame">
-            <div class="phone-screen">
-              ${invoice}
-            </div>
+            <div class="phone-screen">${invoice}</div>
           </div>
         </div>
-
-        <script>
-          function printReceipt() {
-            if (
-              window.opener &&
-              window.opener.invoicePrinter
-            ) {
-              window.opener.invoicePrinter.printInvoice(
-                JSON.stringify(window.previewInvoiceData)
-              );
-            } else {
-              alert(
-                "Please return to the POS page and try again."
-              );
-            }
-          }
-        </script>
       `
-      : invoice;
-
-    // The data is used only by the preview's Print button.
-    // Escape "<" to prevent an embedded closing script tag.
-    const safeData = JSON.stringify(data).replace(/</g, "\\u003c");
+      : `<div class="page-wrap">${invoice}</div>`;
 
     return `
       <!DOCTYPE html>
       <html lang="km">
       <head>
         <meta charset="UTF-8">
-        <meta
-          name="viewport"
-          content="width=device-width, initial-scale=1"
-        >
-
+        <meta name="viewport" content="width=device-width, initial-scale=1">
         <title>${esc(data.filename || "Invoice")}</title>
-
         <style>
-          * {
-            box-sizing: border-box;
-          }
-
-          html,
+          *, *::before, *::after { box-sizing: border-box; }
+          html, body { margin: 0; padding: 0; }
           body {
-            margin: 0;
-            padding: 0;
+            color: #1f2937;
+            background: #fff;
+            font-family: "Battambong", "Noto Sans Khmer", "Khmer OS System", sans-serif;
+            font-size: 13px;
           }
-
-          body {
-            color: #222;
-            font-family:
-              "Battambong",
-              "Noto Sans Khmer",
-              "Khmer OS System",
-              sans-serif;
-            font-size: 12px;
-          }
-
-          /* ==============================
-             PHONE PREVIEW TOOLBAR
-          ============================== */
 
           .preview-toolbar {
             position: sticky;
@@ -527,204 +637,105 @@ window.invoicePrinter = {
             align-items: center;
             justify-content: space-between;
             gap: 12px;
-            padding: 14px 20px;
+            padding: 12px 16px;
             background: #fff;
             border-bottom: 1px solid #e5e7eb;
             font-family: Arial, sans-serif;
           }
-
-          .preview-heading {
-            display: flex;
-            flex-direction: column;
-            gap: 4px;
-          }
-
-          .preview-heading strong {
-            font-size: 15px;
-          }
-
-          .preview-heading span {
-            color: #6b7280;
-            font-size: 12px;
-          }
-
-          .preview-actions {
-            display: flex;
-            gap: 8px;
-          }
-
+          .preview-heading { display: flex; flex-direction: column; gap: 2px; }
+          .preview-heading strong { font-size: 14px; }
+          .preview-heading span { color: #6b7280; font-size: 12px; }
+          .preview-actions { display: flex; gap: 8px; }
           .preview-actions button {
-            padding: 9px 13px;
+            padding: 8px 12px;
             border: 0;
             border-radius: 7px;
             background: #${esc(color)};
-            color: white;
+            color: #fff;
             font-weight: 600;
             cursor: pointer;
           }
+          .preview-actions .close-button { background: #e5e7eb; color: #1f2937; }
 
-          .preview-actions .close-button {
-            background: #e5e7eb;
-            color: #222;
-          }
-
-          .phone-stage {
-            min-height: calc(100vh - 65px);
-            padding: 30px 16px;
-            background: #e9edf2;
-          }
-
+          .phone-stage { padding: 16px 10px; background: #e9edf2; }
           .phone-frame {
             width: 430px;
             max-width: 100%;
             margin: 0 auto;
-            padding: 12px;
-            border: 1px solid #d1d5db;
-            border-radius: 32px;
+            padding: 8px;
+            border-radius: 28px;
             background: #202124;
-            box-shadow: 0 12px 40px rgba(0, 0, 0, 0.16);
           }
-
           .phone-screen {
             width: 100%;
-            min-height: 844px;
+            border-radius: 20px;
             overflow: hidden;
-            border-radius: 22px;
             background: #fff;
           }
 
-          /* ==============================
-             INVOICE LAYOUT
-          ============================== */
-
-          @page {
-            size: A4;
-            margin: 10mm;
-          }
-
+          .page-wrap { padding: 0; background: #fff; }
           .invoice {
-            width: 190mm;
+            width: 100%;
+            max-width: 440px;
             margin: 0 auto;
-            box-sizing: border-box;
-            background: white;
-          }
-
-          @media print {
-            .no-print {
-              display: none !important;
-            }
+            padding: 14px 12px;
+            background: #fff;
           }
 
           .header {
             display: flex;
-            justify-content: center;
+            flex-direction: column;
             align-items: center;
-            gap: 12px;
-            margin-bottom: 14px;
+            text-align: center;
+            gap: 6px;
+            margin-bottom: 12px;
           }
-
           .logo {
-            width: 50px;
-            height: 50px;
-            flex-shrink: 0;
+            width: 64px;
+            height: 64px;
             border-radius: 50%;
             object-fit: cover;
           }
+          .store-name { font-size: 18px; font-weight: 700; line-height: 1.25; }
+          .thank-you { color: #4b5563; font-size: 13.5px; overflow-wrap: anywhere; }
 
-          .store-details {
-            min-width: 0;
-            text-align: center;
+          .meta { margin-bottom: 12px; }
+          .inv-row { margin-bottom: 6px; }
+          .inv-badge {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 6px;
+            background: #f3f4f6;
+            font-weight: 700;
+            font-size: 12px;
           }
-
-          .store-name {
-            font-size: 18px;
-            font-weight: bold;
-          }
-
-          .thank-you {
-            overflow-wrap: anywhere;
-            font-size:15px;
-          }
-
-          .muted {
-            color: #555;
-          }
-
-          .info {
-            margin: 5px 0;
-            overflow-wrap: anywhere;
-          }
+          .info { margin: 4px 0; color: #374151; font-size: 12.5px; overflow-wrap: anywhere; }
 
           table {
             width: 100%;
             border-collapse: collapse;
             table-layout: fixed;
-            font-size:14px;
+            font-size: 12.5px;
           }
-
           th {
-            color: white;
+            color: #fff;
             background: #${esc(color)};
-            font-weight: normal
+            font-weight: 600;
+            padding: 9px 6px;
           }
-
-          th,
           td {
-            padding: 8px 4px;
-            border-bottom: 1px solid #e5e5e5;
+            padding: 10px 6px;
+            border-bottom: 1px solid #e5e7eb;
             overflow-wrap: anywhere;
-            word-break: normal;
-          }
-
-          th:first-child,
-          td:first-child {
-            width: 7%;
-          }
-
-          th:nth-child(2),
-          td:nth-child(2) {
-            width: 37%;
-          }
-
-          th:nth-child(3),
-          td:nth-child(3) {
-            width: 10%;
-          }
-
-          th:nth-child(4),
-          td:nth-child(4) {
-            width: 22%;
-          }
-
-          th:nth-child(5),
-          td:nth-child(5) {
-            width: 24%;
-          }
-                    /* Center Qty, Price, and Amount */
-          .invoice table th:nth-child(3),
-          .invoice table td:nth-child(3),
-          .invoice table th:nth-child(4),
-          .invoice table td:nth-child(4),
-          .invoice table th:nth-child(5),
-          .invoice table td:nth-child(5) {
-            text-align: center !important;
             vertical-align: middle;
           }
-          .center {
-            text-align: center;
-          }
-
-          .right {
-            text-align: right;
-          }
-
-          tr {
-            break-inside: avoid;
-          }
-
-          /* ==============================
-             PAYMENT & TOTALS
-          ============================== */
+          th:first-child, td:first-child { width: 38%; }
+          th:nth-child(2), td:nth-child(2) { width: 14%; }
+          th:nth-child(3), td:nth-child(3) { width: 22%; }
+          th:nth-child(4), td:nth-child(4) { width: 26%; }
+          .item-name { text-align: left; }
+          .center { text-align: center; }
+          .right { text-align: right; }
 
           .payment {
             display: flex;
@@ -732,216 +743,115 @@ window.invoicePrinter = {
             margin-top: 14px;
             align-items: flex-start;
           }
+          .qr { width: 42%; flex-shrink: 0; text-align: center; }
+          .qr img { display: block; width: 100%; height: auto; border-radius: 8px; }
+          .qr-name { margin-top: 6px; font-weight: 700; font-size: 12px; overflow-wrap: anywhere; }
 
-          .qr {
-            width: 30%;
-            flex-shrink: 0;
-            text-align: center;
-          }
-
-          .qr img {
-            display: block;
-            width: 100%;
-            height: auto;
-          }
-
-          .qr-name {
-            margin-top: 4px;
-            overflow-wrap: anywhere;
-          }
-
-          .summary {
-            flex: 1;
-            min-width: 0;
-          }
-
+          .summary { flex: 1; min-width: 0; }
           .summary-row {
             display: flex;
-           font-size: 16px;
             justify-content: space-between;
-            align-items: flex-start;
-            gap: 6px;
-            margin: 7px 0;
+            align-items: baseline;
+            gap: 8px;
+            margin: 8px 0;
+            font-size: 13px;
           }
-
-          .summary-row > span {
-            min-width: 0;
-            overflow-wrap: anywhere;
-          }
-
-          .summary-row > span:last-child {
-            text-align: right;
-          }
-          
-          .grand-total {
-            border-top: 1px dashed #888;
-            padding-top: 10px;
-            font-weight: bold;
-            color: green;
-            font-size: 16px;
-              align-items: center; /* Vertical center */
-          }
-          .payment-label{
-            font-weight: bold;
-            color: black;
-             font-size: 16px;
-          }
-          /* ==============================
-             BANK DETAILS
-          ============================== */
+          .summary-row > span:last-child { text-align: right; overflow-wrap: anywhere; }
+          .dashed { border-top: 1px dashed #9ca3af; padding-top: 10px; }
+          .grand-total { font-weight: 700; color: #15803d; font-size: 14px; }
+          .km-total { margin-top: 2px; font-size: 13px; }
+          .payment-label { color: #111827; font-weight: 700; }
 
           .banks {
             display: flex;
-            gap: 12px;
-            margin-top: 20px;
+            gap: 14px;
+            margin-top: 18px;
             padding-top: 12px;
-            border-top: 1px solid #eee;
+            border-top: 1px solid #e5e7eb;
+            align-items: flex-start;
           }
-
-          .bank-column {
-            flex: 1;
-            min-width: 0;
-          }
-
-          .bank-title {
-            text-align: center;
-            font-size: 16px;
-          }
+          .bank-column, .wing-column { flex: 1; min-width: 0; text-align: center; }
+          .banks-title { font-weight: 700; font-size: 14px; margin-bottom: 8px; }
 
           .bank {
             display: flex;
             align-items: center;
-            gap: 6px;
-            margin-top: 10px;
-          }
-
-          .bank img {
-            width: 36px;
-            height: 36px;
-            flex-shrink: 0;
-            object-fit: contain;
-          }
-
-          .bank-details {
-            min-width: 0;
-            overflow-wrap: anywhere;
-          }
-
-          .wing-number {
-            margin-top: 10px;
-            text-align: center;
-            font-size: 14px;
-            overflow-wrap: anywhere;
-          }
-
-          .wallet-logos {
             justify-content: center;
+            gap: 8px;
+            margin-top: 8px;
           }
+          .bank img {
+            width: 44px;
+            height: 44px;
+            flex-shrink: 0;
+            border-radius: 10px;
+            object-fit: cover;
+          }
+          .bank-details { text-align: left; min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
+          .bank-name { font-weight: 700; }
+          .bank-number { color: #374151; }
+
+          .wing-phone { font-size: 14px; font-weight: 600; margin-bottom: 8px; }
+          .wing-logos {
+            display: flex;
+            justify-content: center;
+            gap: 10px;
+          }
+          .wing-icon {
+            width: 44px;
+            height: 44px;
+            border-radius: 10px;
+            object-fit: cover;
+          }
+          .wing-icon.bordered { border: 1px solid #e5e7eb; }
 
           .note {
-            margin-top: 14px;
-            color: #d97706;
+            margin-top: 12px;
+            padding: 8px 10px;
+            border-radius: 8px;
+            background: #fffbeb;
+            color: #b45309;
+            font-size: 12px;
             overflow-wrap: anywhere;
           }
 
-          /* ==============================
-             SMALL PREVIEW WINDOWS
-          ============================== */
+          @page { size: auto; margin: 0; }
 
           @media screen and (max-width: 480px) {
-            .preview-toolbar {
-              align-items: flex-start;
-              flex-direction: column;
-              padding: 12px;
-            }
-
-            .preview-actions {
-              width: 100%;
-            }
-
-            .preview-actions button {
-              flex: 1;
-            }
-
-            .phone-stage {
-              padding: 12px 0;
-            }
-
-            .phone-frame {
-              width: 100%;
+            .phone-stage, .phone-frame, .phone-screen {
               padding: 0;
-              border: 0;
-              border-radius: 0;
-              box-shadow: none;
-            }
-
-            .phone-screen {
-              min-height: 844px;
-              border-radius: 0;
-            }
-
-            .invoice {
-              padding: 16px;
-            }
-        
-
-            .preview-toolbar {
-              display: none !important;
-            }
-
-            .phone-stage {
-              min-height: 0;
               margin: 0;
-              padding: 0;
+              border-radius: 0;
               background: #fff;
             }
+            .invoice { max-width: 100%; padding: 10px; }
+          }
 
-            .phone-frame {
-              width: 58mm;
-              max-width: none;
-              margin: 0;
-              padding: 0;
-              border: 0;
-              border-radius: 0;
-              box-shadow: none;
-              background: #fff;
+          ${
+            isPdf
+              ? `
+                .page-wrap { padding: 0; }
+                .invoice { max-width: 100%; padding: 10px; }
+              `
+              : ""
+          }
+
+          @media print {
+            .preview-toolbar { display: none !important; }
+            .phone-stage, .phone-frame, .phone-screen, .page-wrap {
+              padding: 0 !important;
+              margin: 0 !important;
+              background: #fff !important;
             }
-
-            .phone-screen {
-              width: 58mm;
-              min-height: 0;
-              overflow: visible;
-              border-radius: 0;
-            }
-
             .invoice {
-              width: 58mm;
-              min-height: 0;
-              margin: 0;
-              padding: 2mm;
-              box-shadow: none;
-            }
-
-            .header,
-            .payment,
-            .banks {
-              break-inside: avoid;
+              width: ${isPhone ? "58mm" : "100%"} !important;
+              max-width: none !important;
+              padding: ${isPhone ? "2mm" : "0"} !important;
             }
           }
         </style>
       </head>
-
-      <body>
-        ${controls}
-
-        ${
-          isPhone
-            ? `<script>
-                window.previewInvoiceData = ${safeData};
-              </script>`
-            : ""
-        }
-      </body>
+      <body>${controls}</body>
       </html>
     `;
   },
